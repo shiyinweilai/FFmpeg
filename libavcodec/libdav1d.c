@@ -23,6 +23,7 @@
 
 #include "libavutil/avassert.h"
 #include "libavutil/cpu.h"
+#include "libavutil/codec_block_info.h" /* PlayerX: 逐块编码信息导出 */
 #include "libavutil/film_grain_params.h"
 #include "libavutil/hdr_dynamic_metadata.h"
 #include "libavutil/mastering_display_metadata.h"
@@ -409,6 +410,34 @@ static int libdav1d_receive_frame(AVCodecContext *c, AVFrame *frame)
     res = ff_decode_frame_props(c, frame);
     if (res < 0)
         goto fail;
+
+    /* PlayerX 定制：dav1d 块级导出（划分/预测/MV/QP）→ side data，
+     * 与 HEVC/VVC 的 AV_FRAME_DATA_CODEC_BLOCK_INFO 同一通道。 */
+    if (p->block_info && p->n_block_info > 0) {
+        AVFrameSideData *sd = av_frame_new_side_data(
+            frame, AV_FRAME_DATA_CODEC_BLOCK_INFO,
+            p->n_block_info * sizeof(AVCodecBlockInfo));
+        if (sd) {
+            AVCodecBlockInfo *dst = (AVCodecBlockInfo *)sd->data;
+            const Dav1dBlockInfo *src = p->block_info;
+            for (size_t k = 0; k < p->n_block_info; k++) {
+                dst[k].x = src[k].x;  dst[k].y = src[k].y;
+                dst[k].w = src[k].w;  dst[k].h = src[k].h;
+                dst[k].qp = src[k].qp;
+                dst[k].pred_mode = src[k].pred_mode;
+                dst[k].ref_idx[0] = src[k].ref_idx[0];
+                dst[k].ref_idx[1] = src[k].ref_idx[1];
+                dst[k].pred_flag = src[k].pred_flag;
+                dst[k].skip_flag = src[k].skip_flag;
+                dst[k].qt_depth = src[k].qt_depth;
+                dst[k].tree_type = src[k].tree_type;
+                dst[k].mv[0][0] = src[k].mv[0][0];
+                dst[k].mv[0][1] = src[k].mv[0][1];
+                dst[k].mv[1][0] = src[k].mv[1][0];
+                dst[k].mv[1][1] = src[k].mv[1][1];
+            }
+        }
+    }
 
     frame->width = p->p.w;
     frame->height = p->p.h;
